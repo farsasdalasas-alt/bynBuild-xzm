@@ -1,0 +1,7 @@
+F Engine Test 0.1.7 - asset notices
+
+Character model, skeleton, flat-colour materials, animations and app icons are original,
+generated for this project by tools/make_character.py and tools/make_icons.py.
+They contain no third-party assets. The project owner has not yet chosen a public license for them.
+Internal engine test build.
+Godot Engine and its third-party components are listed below.

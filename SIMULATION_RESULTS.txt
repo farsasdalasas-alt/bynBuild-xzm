@@ -1,0 +1,25 @@
+PASS land_stand slip 0.024 m, body 0.000 m, contacts 26 | without foot lock 0.027 m
+PASS absorb_stand hips 0.144 m lower than without absorb
+PASS land_walk slip 0.092 m, body 0.607 m, contacts 26 | without foot lock 0.255 m
+PASS absorb_walk hips 0.112 m lower than without absorb
+PASS land_run slip 0.321 m, body 1.520 m, contacts 19 | without foot lock 0.321 m
+PASS absorb_run hips 0.072 m lower than without absorb
+PASS land_stand_then_walk_after3 slip 0.013 m, body 0.471 m, contacts 25 | without foot lock 0.083 m
+PASS absorb_stand_then_walk_after3 hips 0.127 m lower than without absorb
+PASS land_stand_then_walk_after8 slip 0.021 m, body 0.357 m, contacts 26 | without foot lock 0.101 m
+PASS absorb_stand_then_walk_after8 hips 0.089 m lower than without absorb
+PASS land_stand_then_walk_after15 slip 0.041 m, body 0.193 m, contacts 26 | without foot lock 0.093 m
+PASS absorb_stand_then_walk_after15 hips 0.090 m lower than without absorb
+PASS walk_then_stop_after0_not_worse slip 0.183 m over 0.065 m travel (no landing layer: 0.467 m)
+PASS walk_then_stop_after3_not_worse slip 0.200 m over 0.133 m travel (no landing layer: 0.433 m)
+PASS walk_then_stop_after8_not_worse slip 0.059 m over 0.250 m travel (no landing layer: 0.272 m)
+PASS walk_then_stop_after15_not_worse slip 0.094 m over 0.413 m travel (no landing layer: 0.253 m)
+PASS run_then_stop_after0_not_worse slip 0.767 m over 0.961 m travel (no landing layer: 0.787 m)
+PASS run_then_stop_after3_not_worse slip 0.374 m over 0.902 m travel (no landing layer: 0.414 m)
+PASS run_then_stop_after8_not_worse slip 0.420 m over 1.057 m travel (no landing layer: 0.439 m)
+PASS run_then_stop_after15_not_worse slip 0.336 m over 1.331 m travel (no landing layer: 0.338 m)
+PASS mutation_no_foot_lock_caught slip 0.255 m
+PASS mutation_frozen_legs_walk_caught ratio 1.000
+PASS mutation_frozen_legs_run_caught ratio 1.000
+PASS mutation_no_absorb_caught hips stay up
+RESULT PASS

@@ -1,0 +1,131 @@
+name: build-apk
+on: [push, workflow_dispatch]
+permissions: {}
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      key: ${{ steps.stage.outputs.key }}
+      sha: ${{ steps.stage.outputs.sha }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with: {distribution: temurin, java-version: 17}
+      - name: sdk
+        run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "build-tools;36.1.0" "platforms;android-36"
+      - name: build
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee build.log) 2>&1
+          trap 'cat states.txt mutations.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true' EXIT
+          # throwaway test key: new on every build, never uploaded or printed
+          PASS=$(openssl rand -hex 24); echo "::add-mask::$PASS"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/k.jks" -storepass "$PASS" -keypass "$PASS" -alias f -keyalg RSA -keysize 3072 -validity 365 -dname "CN=F Engine Test" >/dev/null 2>&1
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$RUNNER_TEMP/k.jks" GODOT_ANDROID_KEYSTORE_RELEASE_USER=f GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$PASS"
+          B=https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+          curl -fsSLO $B/Godot_v4.8-stable_linux.x86_64.zip
+          echo "3b56f9fe8f0ea24c9af9ed820d6f7897664aef4aa0fba5fa8cfc2ed6022782bba1a7a1ca69b940e680b0e942b3e154c651db1609c9eb9c96f31f2fad8352193b  Godot_v4.8-stable_linux.x86_64.zip" | sha512sum -c -
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip
+          curl -fsSLo t.tpz $B/Godot_v4.8-stable_export_templates.tpz
+          echo "1a9f118018565249d83751c9278940b08c1c00bf5c02951a55741a122cefed497fe7178832ec3818b3887f7adab03b0e4f07b0526080325292d2a08679f7e307  t.tpz" | sha512sum -c -
+          T=~/.local/share/godot/export_templates/4.8.stable; mkdir -p $T ~/.config/godot; unzip -qj t.tpz -d $T
+          printf '[gd_resource type="EditorSettings" format=3]\n[resource]\nexport/android/android_sdk_path="%s"\nexport/android/java_sdk_path="%s"\n' $ANDROID_HOME $JAVA_HOME > ~/.config/godot/editor_settings-4.8.tres
+          G=./Godot_v4.8-stable_linux.x86_64
+          $G --headless --import
+          timeout 300 $G --headless --fixed-fps 60 -s res://tools/test_states.gd 2>&1 | tee states.txt
+          grep -q "^RESULT PASS" states.txt
+          if grep -q "SCRIPT ERROR" states.txt; then exit 1; fi
+          # every planted defect must be caught, and the clean project must still pass afterwards
+          python3 tools/mutate.py $G 2>&1 | tee mutations.txt
+          $G --headless --export-release Android app.apk
+          test -s app.apk
+          # structure check: a real, signed Android package
+          unzip -tq app.apk
+          unzip -Z1 app.apk > apk_files.txt
+          for f in AndroidManifest.xml classes.dex lib/arm64-v8a/libgodot_android.so; do
+            grep -qxF "$f" apk_files.txt || { echo "::error::APK has no $f"; exit 1; }
+          done
+          "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify app.apk
+          "$ANDROID_HOME/build-tools/36.1.0/aapt2" dump badging app.apk > badging.txt
+          grep "^package:" badging.txt
+          ls -l app.apk
+          sha256sum app.apk | tee app.apk.sha256
+      # Artifact storage can be full, so files reach the deliver job through the cache (a separate quota).
+      - name: stage files
+        id: stage
+        if: always()
+        shell: bash
+        env:
+          BUILD: ${{ steps.build.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for f in states.txt mutations.txt build.log; do if [ -s "$f" ]; then cp "$f" out/; fi; done
+          if [ "$BUILD" = success ]; then
+            cp app.apk app.apk.sha256 out/
+            echo "sha=$(cut -d' ' -f1 app.apk.sha256)" >> "$GITHUB_OUTPUT"
+          fi
+          echo "key=apk-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: save files
+        if: always() && steps.stage.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: out
+          key: ${{ steps.stage.outputs.key }}
+      # optional copy for BynBuild, which looks for an artifact named "apk"; a full quota must not fail the build
+      - name: upload apk
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apk
+          path: app.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+  # the only job that can write; it runs no project code and no downloaded engine
+  deliver:
+    needs: apk
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the draft release
+    steps:
+      - name: restore files
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: out
+          key: ${{ needs.apk.outputs.key }}
+          fail-on-cache-miss: true
+      - name: draft release, then verify the download
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ needs.apk.result }}
+          SHA: ${{ needs.apk.outputs.sha }}
+        run: |
+          set -euo pipefail
+          files=()
+          for f in out/states.txt out/mutations.txt out/build.log; do if [ -s "$f" ]; then files+=("$f"); fi; done
+          if [ "$BUILD" = success ]; then
+            # the restored APK is the one that was built and hashed
+            echo "$SHA  out/app.apk" | sha256sum -c -
+            files+=(out/app.apk out/app.apk.sha256)
+          fi
+          TAG="test-0.1.7-run$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          gh release create "$TAG" "${files[@]}" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Engine Test 0.1.7 run $GITHUB_RUN_NUMBER: $BUILD" \
+            --notes "Internal test only. Engine gate test only: do not publish."
+          if [ "$BUILD" != success ]; then echo "::error::build failed; the draft release holds logs only"; exit 1; fi
+          # success only if the APK can be downloaded back, is identical and its signature verifies
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p app.apk -D check
+          echo "$SHA  check/app.apk" | sha256sum -c -
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
+          "$TOOLS/apksigner" verify check/app.apk
+          echo "APK verified. Download app.apk from: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases (draft $TAG)" | tee -a "$GITHUB_STEP_SUMMARY"
